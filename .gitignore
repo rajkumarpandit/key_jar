@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-ssr/
+
+# Local environment & secrets (never commit!)
+.env
+.env.local
+.env.*.local
+
+# Firebase local cache & logs
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+
+# KeyJar vault & recovery backups (safety guard)
+*.keyjar
+keyjar-recovery*.txt
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.local

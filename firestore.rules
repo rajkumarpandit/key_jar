@@ -1,0 +1,47 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      let userDocPath = /databases/$(database)/documents/keyjar_users/$(request.auth.uid);
+      return isSignedIn() &&
+        exists(userDocPath) &&
+        get(userDocPath).data.role == "admin" &&
+        get(userDocPath).data.status == "active";
+    }
+
+    match /keyjar_users/{userId} {
+      // Users can read their own profile; active admins can read all users
+      allow read: if isOwner(userId) || isAdmin();
+
+      // Users can create ONLY their own doc with locked defaults (cannot self-assign admin)
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && request.resource.data.role == "user"
+        && request.resource.data.status == "active";
+
+      // Users can only update harmless profile/activity fields; cannot touch role or status
+      allow update: if (
+        isOwner(userId)
+        && request.resource.data.diff(resource.data).affectedKeys()
+           .hasOnly(["displayName", "photoURL", "lastLoginAt", "appVersion", "vaultInitialized"])
+      ) || isAdmin();
+
+      // Prevent accidental client-side deletion (admin only)
+      allow delete: if isAdmin();
+    }
+
+    // Deny everything else by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
