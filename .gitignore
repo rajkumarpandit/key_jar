@@ -9,6 +9,8 @@ dist-ssr/
 .env
 .env.local
 .env.*.local
+client_secret*.json
+*service-account*.json
 
 # Firebase local cache & logs
 .firebase/
