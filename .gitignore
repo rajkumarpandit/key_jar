@@ -4,6 +4,7 @@ node_modules/
 # Build output
 dist/
 dist-ssr/
+*.tsbuildinfo
 
 # Local environment & secrets (never commit!)
 .env

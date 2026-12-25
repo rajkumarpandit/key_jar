@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="pp-bg" x1="16" y1="12" x2="112" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#020617"/>
+    </linearGradient>
+    <linearGradient id="pp-stroke" x1="28" y1="24" x2="100" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#818cf8"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#pp-bg)"/>
+  <rect x="2" y="2" width="124" height="124" rx="28" stroke="#1e293b" stroke-width="2"/>
+  <path d="M28 38c0-6.627 5.373-12 12-12h48c6.627 0 12 5.373 12 12v34c0 19.882-16.118 34-36 34S28 91.882 28 72V38z" fill="#0f172a" stroke="url(#pp-stroke)" stroke-width="5"/>
+  <path d="M28 42l36 22 36-22" stroke="url(#pp-stroke)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="64" cy="64" r="9" fill="#38bdf8"/>
+  <path d="M64 72v15" stroke="#38bdf8" stroke-width="5.5" stroke-linecap="round"/>
+  <path d="M64 81h6" stroke="#818cf8" stroke-width="4.5" stroke-linecap="round"/>
+</svg>
