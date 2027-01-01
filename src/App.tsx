@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import type { User } from 'firebase/auth';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { TamperWarningModal } from './components/TamperWarningModal.tsx';
+import { auth } from './config/firebase.ts';
 import { decryptVault } from './crypto/vaultCrypto.ts';
 import { AdminPage } from './pages/AdminPage.tsx';
 import { DashboardPage } from './pages/DashboardPage.tsx';
 import { IdsPage } from './pages/IdsPage.tsx';
+import { LandingPage } from './pages/LandingPage.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
 import { OnboardingPage } from './pages/OnboardingPage.tsx';
 import { PasswordsPage } from './pages/PasswordsPage.tsx';
@@ -11,10 +14,10 @@ import { SettingsPage } from './pages/SettingsPage.tsx';
 import { TemplatesPage } from './pages/TemplatesPage.tsx';
 import { UnlockPage } from './pages/UnlockPage.tsx';
 import {
-  fetchUserDoc,
+  acceptTermsAndCreateUser,
   getDriveAccessToken,
+  loadUserDoc,
   subscribeAuthState,
-  upsertUserDoc,
 } from './services/authService.ts';
 import { downloadVaultEnvelope, findVaultFile } from './services/driveService.ts';
 import {
@@ -22,6 +25,7 @@ import {
   getUserSettings,
   saveCachedVaultRecord,
 } from './services/localDb.ts';
+import { leavePublicPath, useBackLayer, usePath } from './services/navigation.ts';
 import { detectExternalModification } from './services/tamperDetection.ts';
 import { useVaultStore } from './store/useVaultStore.ts';
 import { VaultEnvelopeSchema } from './types/vault.ts';
@@ -42,12 +46,25 @@ export function App() {
   const setUnlockedVault = useVaultStore((s) => s.setUnlockedVault);
   const setSyncMeta = useVaultStore((s) => s.setSyncMeta);
   const setPendingTamperLoad = useVaultStore((s) => s.setPendingTamperLoad);
+  const setVaultLockAt = useVaultStore((s) => s.setVaultLockAt);
   const lockVault = useVaultStore((s) => s.lockVault);
 
   const [authBootstrapped, setAuthBootstrapped] = useState(false);
+  const [termsRequired, setTermsRequired] = useState(false);
+  const [sessionError, setSessionError] = useState<string | null>(null);
   const [discoveryState, setDiscoveryState] = useState<DiscoveryState>('loading');
   const [driveFileIdHint, setDriveFileIdHint] = useState<string | null>(null);
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
+  const sessionLoadRef = useRef<{ uid: string; done: Promise<void> } | null>(null);
+  const path = usePath();
+  const setRoute = useVaultStore((s) => s.setRoute);
+  const isSignedIn = Boolean(user && userDoc && userDoc.status !== 'suspended');
+
+  useBackLayer(Boolean(vault) && route !== 'dashboard', () => setRoute('dashboard'));
+
+  useEffect(() => {
+    if (isSignedIn) leavePublicPath();
+  }, [isSignedIn]);
 
   const discoverVault = useCallback(async () => {
     const activeUser = useVaultStore.getState().user;
@@ -66,6 +83,9 @@ export function App() {
       setSettings({
         authGraceSeconds: userSettings.authGraceSeconds,
         idleLockSeconds: userSettings.idleLockSeconds,
+        revealSeconds: userSettings.revealSeconds,
+        overrideDays: userSettings.overrideDays,
+        overrideExpiresAt: userSettings.overrideExpiresAt,
       });
 
       const online = typeof navigator === 'undefined' ? true : navigator.onLine;
@@ -106,32 +126,69 @@ export function App() {
     }
   }, [setSettings, setVaultMissingInDrive]);
 
+  // Single owner of session setup, shared by the auth listener and the sign-in button.
+  const loadSession = useCallback(
+    (firebaseUser: User): Promise<void> => {
+      if (sessionLoadRef.current?.uid === firebaseUser.uid) return sessionLoadRef.current.done;
+
+      const load = async () => {
+        setSessionError(null);
+        try {
+          const docData = await loadUserDoc(firebaseUser);
+          if (auth.currentUser?.uid !== firebaseUser.uid) return;
+          setTermsRequired(!docData);
+          setSession(firebaseUser, docData);
+          setAuthBootstrapped(true);
+          if (docData?.status === 'active') {
+            await discoverVault();
+          }
+        } catch (err) {
+          setSession(firebaseUser, null);
+          setSessionError(err instanceof Error ? err.message : 'Could not load your account.');
+          setAuthBootstrapped(true);
+        }
+      };
+
+      const done = load().finally(() => {
+        if (sessionLoadRef.current?.done === done) sessionLoadRef.current = null;
+      });
+      sessionLoadRef.current = { uid: firebaseUser.uid, done };
+      return done;
+    },
+    [discoverVault, setSession],
+  );
+
+  const handleSignedIn = useCallback(
+    (firebaseUser: User) =>
+      useVaultStore.getState().userDoc?.uid === firebaseUser.uid
+        ? Promise.resolve()
+        : loadSession(firebaseUser),
+    [loadSession],
+  );
+
+  const handleAcceptTerms = useCallback(async () => {
+    const activeUser = useVaultStore.getState().user;
+    if (!activeUser) return;
+    const docData = await acceptTermsAndCreateUser(activeUser);
+    setTermsRequired(false);
+    setSession(activeUser, docData);
+    await discoverVault();
+  }, [discoverVault, setSession]);
+
   useEffect(() => {
     const unsub = subscribeAuthState(async (firebaseUser) => {
       if (!firebaseUser) {
         lockVault();
         setSession(null, null);
+        setTermsRequired(false);
+        setSessionError(null);
         setAuthBootstrapped(true);
         return;
       }
-
-      try {
-        let docData = await fetchUserDoc(firebaseUser.uid);
-        if (!docData) {
-          docData = await upsertUserDoc(firebaseUser);
-        }
-        setSession(firebaseUser, docData);
-        setAuthBootstrapped(true);
-        if (docData.status === 'active') {
-          await discoverVault();
-        }
-      } catch {
-        setSession(firebaseUser, null);
-        setAuthBootstrapped(true);
-      }
+      await loadSession(firebaseUser);
     });
     return unsub;
-  }, [discoverVault, lockVault, setSession]);
+  }, [loadSession, lockVault, setSession]);
 
   // Wipe decrypted vault when the page is actually closed/unloaded.
   useEffect(() => {
@@ -147,14 +204,30 @@ export function App() {
     };
   }, [vault, lockVault]);
 
-  // Fixed-duration auto-lock timer (clamped 10s–600s, default 60s).
-  // Also checks expiry on visibilitychange in case the browser throttled timers while tabbed away.
+  // Inactivity timer (clamped 10s–600s, default 60s). Reset by keyboard, pointer and touch
+  // activity so a form never expires in the middle of normal use.
   useEffect(() => {
     if (!vault) return;
 
     const durationMs = Math.min(600, Math.max(10, settings.idleLockSeconds || 60)) * 1000;
-    const lockAt = Date.now() + durationMs;
-    const timer = window.setTimeout(() => lockVault(), durationMs);
+    let timer: number | undefined;
+    let lockAt = 0;
+    let lastActivityAt = 0;
+
+    const scheduleLock = () => {
+      lockAt = Date.now() + durationMs;
+      setVaultLockAt(lockAt);
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => lockVault(), durationMs);
+    };
+
+    const handleActivity = () => {
+      const now = Date.now();
+      // Pointer movement can fire frequently; schedule at most once per second.
+      if (now - lastActivityAt < 1000) return;
+      lastActivityAt = now;
+      scheduleLock();
+    };
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible' && Date.now() >= lockAt) {
@@ -162,12 +235,20 @@ export function App() {
       }
     };
 
+    scheduleLock();
+    const activityEvents = ['pointerdown', 'pointermove', 'keydown', 'input', 'touchstart', 'scroll'] as const;
+    activityEvents.forEach((event) =>
+      window.addEventListener(event, handleActivity, { capture: true, passive: true }),
+    );
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
-      window.clearTimeout(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
+      activityEvents.forEach((event) =>
+        window.removeEventListener(event, handleActivity, { capture: true }),
+      );
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [vault, settings.idleLockSeconds, lockVault]);
+  }, [vault, settings.idleLockSeconds, lockVault, setVaultLockAt]);
 
   const handleManualSync = useCallback(async () => {
     if (!user || !masterKey || !driveFileId) return;
@@ -237,20 +318,32 @@ export function App() {
 
   if (!authBootstrapped) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-slate-950 text-sm text-slate-400">
+      <main className="flex min-h-dvh items-center justify-center bg-slate-950 text-sm text-slate-400">
         Loading PassPocket…
       </main>
     );
   }
 
   if (!user || !userDoc || userDoc.status === 'suspended') {
-    return <LoginPage onSignedIn={discoverVault} />;
+    if (!user && path !== '/signin' && path !== '/signup') {
+      return <LandingPage />;
+    }
+    return (
+      <LoginPage
+        key={path}
+        mode={path === '/signup' ? 'signup' : 'signin'}
+        termsRequired={termsRequired}
+        sessionError={sessionError}
+        onSignedIn={handleSignedIn}
+        onAcceptTerms={handleAcceptTerms}
+      />
+    );
   }
 
   if (!vault || !masterKey) {
     if (discoveryState === 'loading') {
       return (
-        <main className="flex min-h-screen items-center justify-center bg-slate-950 text-sm text-slate-400">
+        <main className="flex min-h-dvh items-center justify-center bg-slate-950 text-sm text-slate-400">
           Checking your Google Drive vault…
         </main>
       );
@@ -260,16 +353,7 @@ export function App() {
       return <OnboardingPage onRecheckDrive={discoverVault} />;
     }
 
-    return (
-      <>
-        {discoveryError && (
-          <div className="bg-amber-500/15 px-4 py-2 text-center text-xs text-amber-200">
-            {discoveryError}
-          </div>
-        )}
-        <UnlockPage driveFileIdHint={driveFileIdHint} />
-      </>
-    );
+    return <UnlockPage driveFileIdHint={driveFileIdHint} notice={discoveryError} />;
   }
 
   return (

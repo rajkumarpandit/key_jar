@@ -9,9 +9,12 @@ import {
 } from '../services/driveService.ts';
 import {
   DEFAULT_USER_SETTINGS,
+  resolveEffectiveSettings,
   saveCachedVaultRecord,
+  saveUserSettings,
   type UserSettingsRecord,
 } from '../services/localDb.ts';
+import { getCurrentModificationInfo } from '../services/tamperDetection.ts';
 import type { KeyJarUserDoc } from '../types/user.ts';
 import type {
   IdEntry,
@@ -51,11 +54,14 @@ interface VaultState {
   route: AppRoute;
   activeUnmaskedFieldId: string | null;
   lastPageAuthAt: number | null;
+  vaultLockAt: number | null;
   settings: Omit<UserSettingsRecord, 'uid'>;
   pendingTamperLoad: PendingTamperLoad | null;
   vaultMissingInDrive: boolean;
+  accountDeleted: boolean;
 
   setSession: (user: User | null, userDoc: KeyJarUserDoc | null) => void;
+  setAccountDeleted: (deleted: boolean) => void;
   setUserDoc: (userDoc: KeyJarUserDoc | null) => void;
   setRoute: (route: AppRoute) => void;
   setSettings: (settings: Omit<UserSettingsRecord, 'uid'>) => void;
@@ -76,6 +82,7 @@ interface VaultState {
   }) => void;
   setActiveUnmaskedField: (fieldId: string | null) => void;
   markPageAuthenticated: () => void;
+  setVaultLockAt: (lockAt: number | null) => void;
   lockVault: () => void;
   saveVault: (nextVault: KeyJarVault) => Promise<void>;
   upsertTemplate: (entry: Omit<TemplateEntry, 'id' | 'updatedAt'> & { id?: string }) => Promise<void>;
@@ -103,11 +110,15 @@ export const useVaultStore = create<VaultState>((set, get) => ({
   route: 'dashboard',
   activeUnmaskedFieldId: null,
   lastPageAuthAt: null,
+  vaultLockAt: null,
   settings: { ...DEFAULT_USER_SETTINGS },
   pendingTamperLoad: null,
   vaultMissingInDrive: false,
+  accountDeleted: false,
 
-  setSession: (user, userDoc) => set({ user, userDoc }),
+  setSession: (user, userDoc) =>
+    set((state) => ({ user, userDoc, accountDeleted: user ? false : state.accountDeleted })),
+  setAccountDeleted: (accountDeleted) => set({ accountDeleted }),
   setUserDoc: (userDoc) => set({ userDoc }),
   setRoute: (route) => set({ route, activeUnmaskedFieldId: null }),
   setSettings: (settings) => set({ settings }),
@@ -128,22 +139,32 @@ export const useVaultStore = create<VaultState>((set, get) => ({
     lastSyncedAt,
     syncStatus,
   }) =>
-    set({
-      vault,
-      masterKey,
-      driveFileId,
-      envelopeRevision,
-      lastSyncedAt,
-      syncStatus,
-      syncError: null,
-      route: 'dashboard',
-      activeUnmaskedFieldId: null,
-      lastPageAuthAt: Date.now(),
-      vaultMissingInDrive: false,
+    set((state) => {
+      const nextSettings = vault.settings
+        ? resolveEffectiveSettings(vault.settings)
+        : state.settings;
+      if (vault.settings && state.user) {
+        void saveUserSettings({ uid: state.user.uid, ...nextSettings });
+      }
+      return {
+        vault,
+        masterKey,
+        driveFileId,
+        envelopeRevision,
+        lastSyncedAt,
+        syncStatus,
+        syncError: null,
+        route: 'dashboard',
+        activeUnmaskedFieldId: null,
+        lastPageAuthAt: Date.now(),
+        vaultMissingInDrive: false,
+        settings: nextSettings,
+      };
     }),
 
   setActiveUnmaskedField: (activeUnmaskedFieldId) => set({ activeUnmaskedFieldId }),
   markPageAuthenticated: () => set({ lastPageAuthAt: Date.now() }),
+  setVaultLockAt: (vaultLockAt) => set({ vaultLockAt }),
 
   lockVault: () =>
     set({
@@ -151,6 +172,7 @@ export const useVaultStore = create<VaultState>((set, get) => ({
       masterKey: null,
       activeUnmaskedFieldId: null,
       lastPageAuthAt: null,
+      vaultLockAt: null,
       route: 'dashboard',
       pendingTamperLoad: null,
     }),
@@ -171,7 +193,11 @@ export const useVaultStore = create<VaultState>((set, get) => ({
 
     set({ syncStatus: 'syncing', syncError: null });
     try {
-      const envelope = await encryptVault(nextVault, masterKey, envelopeRevision);
+      const stampedVault: KeyJarVault = {
+        ...nextVault,
+        lastModifiedBy: getCurrentModificationInfo(),
+      };
+      const envelope = await encryptVault(stampedVault, masterKey, envelopeRevision);
       const token = await getDriveAccessToken(user.email ?? undefined);
 
       let nextFileId = driveFileId;
@@ -196,7 +222,7 @@ export const useVaultStore = create<VaultState>((set, get) => ({
       });
 
       set({
-        vault: nextVault,
+        vault: stampedVault,
         driveFileId: nextFileId,
         envelopeRevision: envelope.revision,
         lastSyncedAt: now,
@@ -244,6 +270,7 @@ export const useVaultStore = create<VaultState>((set, get) => ({
     const id = entry.id ?? createId();
     const nextEntry: PasswordEntry = {
       id,
+      category: entry.category ?? 'utilities_others',
       serviceApp: entry.serviceApp.trim(),
       keyUsername: entry.keyUsername,
       password: entry.password,
@@ -253,6 +280,9 @@ export const useVaultStore = create<VaultState>((set, get) => ({
       linkedPhone: entry.linkedPhone?.trim() || undefined,
       linkedUrl: entry.linkedUrl?.trim() || undefined,
       remarks: entry.remarks?.trim() || undefined,
+      details: entry.details
+        ? Object.fromEntries(Object.entries(entry.details).filter(([, value]) => value.trim()))
+        : undefined,
       updatedAt: now,
     };
     const exists = vault.passwords.some((p) => p.id === id);
@@ -276,12 +306,24 @@ export const useVaultStore = create<VaultState>((set, get) => ({
     if (!vault) throw new Error('Vault is locked.');
     const now = new Date().toISOString();
     const id = entry.id ?? createId();
+
+    const cleanedDetails = entry.details
+      ? Object.fromEntries(
+          Object.entries(entry.details)
+            .map(([k, v]) => [k, v.trim()])
+            .filter(([, v]) => v.length > 0),
+        )
+      : undefined;
+
     const nextEntry: IdEntry = {
       id,
+      category: entry.category ?? 'others',
       serviceName: entry.serviceName.trim(),
       idNumber: entry.idNumber,
       issueDate: entry.issueDate || undefined,
       expiryDate: entry.expiryDate || undefined,
+      details: cleanedDetails && Object.keys(cleanedDetails).length > 0 ? cleanedDetails : undefined,
+      additionalInfo: entry.additionalInfo?.trim() || undefined,
       updatedAt: now,
     };
     const exists = vault.ids.some((i) => i.id === id);

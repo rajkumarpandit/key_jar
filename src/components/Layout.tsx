@@ -6,10 +6,14 @@ import { useVaultStore } from '../store/useVaultStore.ts';
 interface LayoutProps {
   title?: string;
   onSync?: () => void;
+  /** Replaces the default "back to dashboard" behaviour of the header arrow. */
+  onBack?: () => void;
+  /** Slim note pinned to the bottom of the screen. */
+  footer?: ReactNode;
   children: ReactNode;
 }
 
-export function Layout({ title, onSync, children }: LayoutProps) {
+export function Layout({ title, onSync, onBack, footer, children }: LayoutProps) {
   const route = useVaultStore((s) => s.route);
   const setRoute = useVaultStore((s) => s.setRoute);
   const syncStatus = useVaultStore((s) => s.syncStatus);
@@ -32,43 +36,48 @@ export function Layout({ title, onSync, children }: LayoutProps) {
   }[syncStatus];
 
   const StatusIcon = badgeConfig.icon;
+  // Phones only have room for the badge when the status needs attention.
+  const badgeVisibility =
+    syncStatus === 'synced' || syncStatus === 'idle' ? 'hidden sm:inline-flex' : 'inline-flex';
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
+    <div className="flex min-h-dvh flex-col bg-slate-950 text-slate-100">
+      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 pt-[env(safe-area-inset-top)] backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-2 px-4 py-3">
-          <div className="flex items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
             {route !== 'dashboard' && (
               <button
                 type="button"
-                onClick={() => setRoute('dashboard')}
-                aria-label="Back to Dashboard"
-                className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800"
+                onClick={onBack ?? (() => setRoute('dashboard'))}
+                aria-label="Back"
+                className="flex shrink-0 items-center justify-center rounded-lg p-1.5 text-slate-300 hover:bg-slate-800"
               >
                 <ArrowLeft className="h-5 w-5" />
               </button>
             )}
-            <span className="text-lg font-bold tracking-tight text-sky-400">
+            <span className="truncate text-base font-bold tracking-tight text-sky-400 sm:text-lg">
               {title || 'PassPocket'}
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
+            {/* On phones, Sign Out lives in Settings to keep the header uncluttered. */}
             <button
               type="button"
               onClick={handleSignOut}
               title="Sign Out"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-200"
+              className="hidden items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-200 sm:inline-flex"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Sign Out</span>
+              Sign Out
             </button>
 
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${badgeConfig.cls}`}
+              title={badgeConfig.label}
+              className={`${badgeVisibility} items-center gap-1.5 rounded-full border p-1.5 text-[11px] font-medium sm:px-2.5 sm:py-1 ${badgeConfig.cls}`}
             >
               <StatusIcon className={`h-3.5 w-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
-              {badgeConfig.label}
+              <span className="sr-only sm:not-sr-only">{badgeConfig.label}</span>
             </span>
 
             {onSync && (
@@ -77,7 +86,8 @@ export function Layout({ title, onSync, children }: LayoutProps) {
                 onClick={onSync}
                 disabled={syncStatus === 'syncing'}
                 title="Sync with Google Drive"
-                className="rounded-lg border border-slate-800 bg-slate-900 p-2 text-slate-300 transition hover:bg-slate-800 disabled:opacity-50"
+                aria-label="Sync with Google Drive"
+                className="flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900 p-2 text-slate-300 transition hover:bg-slate-800 disabled:opacity-50"
               >
                 <RefreshCw className={`h-4 w-4 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
               </button>
@@ -87,7 +97,8 @@ export function Layout({ title, onSync, children }: LayoutProps) {
               type="button"
               onClick={lockVault}
               title="Lock Vault"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-200"
+              aria-label="Lock Vault"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-200"
             >
               <Lock className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Lock</span>
@@ -101,7 +112,19 @@ export function Layout({ title, onSync, children }: LayoutProps) {
         )}
       </header>
 
-      <main className="mx-auto max-w-3xl px-4 py-6">{children}</main>
+      <main
+        className={`mx-auto w-full max-w-3xl flex-1 px-4 pt-6 ${
+          footer ? 'pb-6' : 'pb-[calc(1.5rem+env(safe-area-inset-bottom))]'
+        }`}
+      >
+        {children}
+      </main>
+
+      {footer && (
+        <div className="sticky bottom-0 z-20 border-t border-slate-800/80 bg-slate-950/95 px-4 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] backdrop-blur">
+          <div className="mx-auto max-w-3xl">{footer}</div>
+        </div>
+      )}
     </div>
   );
 }

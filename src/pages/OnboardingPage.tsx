@@ -14,11 +14,25 @@ import {
   signOutKeyJar,
 } from '../services/authService.ts';
 import { uploadNewVault } from '../services/driveService.ts';
-import { saveCachedVaultRecord, saveWrappedKeyRecord } from '../services/localDb.ts';
+import {
+  clearWrappedKeyRecords,
+  saveCachedVaultRecord,
+  saveWrappedKeyRecord,
+  type WrappedKeyRecord,
+} from '../services/localDb.ts';
+import { getCurrentModificationInfo } from '../services/tamperDetection.ts';
 import { useVaultStore } from '../store/useVaultStore.ts';
 
 interface OnboardingPageProps {
   onRecheckDrive: () => Promise<void>;
+}
+
+function optionClass(selected: boolean): string {
+  return `inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+    selected
+      ? 'border-sky-500 bg-sky-500/15 text-sky-300'
+      : 'border-slate-700 bg-slate-950 text-slate-400'
+  }`;
 }
 
 export function OnboardingPage({ onRecheckDrive }: OnboardingPageProps) {
@@ -31,7 +45,8 @@ export function OnboardingPage({ onRecheckDrive }: OnboardingPageProps) {
   const [masterKey] = useState<string>(() => generateMasterKey());
   const [acknowledged, setAcknowledged] = useState(false);
   const [lastSixInput, setLastSixInput] = useState('');
-  const [localLockMode, setLocalLockMode] = useState<'none' | 'biometric' | 'pin'>('none');
+  const [useBiometric, setUseBiometric] = useState(false);
+  const [usePin, setUsePin] = useState(false);
   const [devicePin, setDevicePin] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,16 +67,36 @@ export function OnboardingPage({ onRecheckDrive }: OnboardingPageProps) {
       setError('The last 6 characters do not match your generated Master Key.');
       return;
     }
-    if (localLockMode === 'pin' && devicePin.trim().length < 4) {
+    if (usePin && devicePin.trim().length < 4) {
       setError('Device PIN must be at least 4 characters.');
       return;
     }
 
     setBusy(true);
     try {
-      const emptyVault = createEmptyVault();
+      const emptyVault = {
+        ...createEmptyVault(),
+        lastModifiedBy: getCurrentModificationInfo(),
+      };
       const envelope = await encryptVault(emptyVault, masterKey, 0);
       const token = await getDriveAccessToken(user.email ?? undefined);
+
+      // Enroll before uploading, so a failed biometric prompt leaves nothing behind in Drive.
+      const quickUnlock: WrappedKeyRecord[] = [];
+      if (useBiometric) {
+        quickUnlock.push(
+          await enrollBiometricWrap(
+            user.uid,
+            user.email ?? '',
+            user.displayName ?? 'PassPocket User',
+            masterKey,
+          ),
+        );
+      }
+      if (usePin) {
+        quickUnlock.push(await enrollDevicePinWrap(user.uid, devicePin.trim(), masterKey));
+      }
+
       const { fileId, meta } = await uploadNewVault(token, envelope);
       const now = new Date().toISOString();
 
@@ -75,17 +110,10 @@ export function OnboardingPage({ onRecheckDrive }: OnboardingPageProps) {
         lastSyncedAt: now,
       });
 
-      if (localLockMode === 'biometric') {
-        const wrapped = await enrollBiometricWrap(
-          user.uid,
-          user.email ?? '',
-          user.displayName ?? 'PassPocket User',
-          masterKey,
-        );
-        await saveWrappedKeyRecord(wrapped);
-      } else if (localLockMode === 'pin') {
-        const wrapped = await enrollDevicePinWrap(user.uid, devicePin.trim(), masterKey);
-        await saveWrappedKeyRecord(wrapped);
+      // Methods left over from an earlier vault would wrap the wrong key.
+      await clearWrappedKeyRecords(user.uid);
+      for (const record of quickUnlock) {
+        await saveWrappedKeyRecord(record);
       }
 
       await markVaultInitialized(user.uid);
@@ -106,7 +134,7 @@ export function OnboardingPage({ onRecheckDrive }: OnboardingPageProps) {
 
   if (vaultMissingInDrive) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-slate-950 px-4 py-8">
+      <main className="screen-pad flex min-h-dvh items-center justify-center bg-slate-950">
         <div className="w-full max-w-lg space-y-5 rounded-2xl border border-amber-500/40 bg-slate-900 p-6">
           <div className="flex items-start gap-3">
             <AlertTriangle className="mt-0.5 h-6 w-6 shrink-0 text-amber-400" />
@@ -158,7 +186,7 @@ export function OnboardingPage({ onRecheckDrive }: OnboardingPageProps) {
   }
 
   return (
-    <main className="min-h-screen bg-slate-950 px-4 py-8">
+    <main className="screen-pad min-h-dvh bg-slate-950">
       <div className="mx-auto max-w-xl space-y-6">
         <div className="space-y-1">
           <h1 className="text-2xl font-bold text-sky-400">First-Time Vault Setup</h1>
@@ -193,6 +221,10 @@ export function OnboardingPage({ onRecheckDrive }: OnboardingPageProps) {
             </label>
             <input
               type="text"
+              autoCapitalize="none"
+              autoCorrect="off"
+              autoComplete="off"
+              spellCheck={false}
               value={lastSixInput}
               onChange={(e) => setLastSixInput(e.target.value)}
               maxLength={6}
@@ -203,29 +235,26 @@ export function OnboardingPage({ onRecheckDrive }: OnboardingPageProps) {
 
           <div className="space-y-2 pt-1">
             <span className="block text-xs font-medium text-slate-300">
-              Optional: Local Quick Unlock on This Device
+              Optional: Local Quick Unlock on This Device (choose one or both)
             </span>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <button
                 type="button"
-                onClick={() => setLocalLockMode('none')}
-                className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
-                  localLockMode === 'none'
-                    ? 'border-sky-500 bg-sky-500/15 text-sky-300'
-                    : 'border-slate-700 bg-slate-950 text-slate-400'
-                }`}
+                aria-pressed={!useBiometric && !usePin}
+                onClick={() => {
+                  setUseBiometric(false);
+                  setUsePin(false);
+                }}
+                className={optionClass(!useBiometric && !usePin)}
               >
                 Paste Key Each Time
               </button>
               {webAuthnOk && (
                 <button
                   type="button"
-                  onClick={() => setLocalLockMode('biometric')}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
-                    localLockMode === 'biometric'
-                      ? 'border-sky-500 bg-sky-500/15 text-sky-300'
-                      : 'border-slate-700 bg-slate-950 text-slate-400'
-                  }`}
+                  aria-pressed={useBiometric}
+                  onClick={() => setUseBiometric((v) => !v)}
+                  className={optionClass(useBiometric)}
                 >
                   <Fingerprint className="h-3.5 w-3.5" />
                   Biometric (PRF)
@@ -233,22 +262,20 @@ export function OnboardingPage({ onRecheckDrive }: OnboardingPageProps) {
               )}
               <button
                 type="button"
-                onClick={() => setLocalLockMode('pin')}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
-                  localLockMode === 'pin'
-                    ? 'border-sky-500 bg-sky-500/15 text-sky-300'
-                    : 'border-slate-700 bg-slate-950 text-slate-400'
-                }`}
+                aria-pressed={usePin}
+                onClick={() => setUsePin((v) => !v)}
+                className={optionClass(usePin)}
               >
                 <KeyRound className="h-3.5 w-3.5" />
                 Device PIN
               </button>
             </div>
 
-            {localLockMode === 'pin' && (
+            {usePin && (
               <input
                 type="password"
                 inputMode="numeric"
+                autoComplete="off"
                 value={devicePin}
                 onChange={(e) => setDevicePin(e.target.value)}
                 placeholder="Choose a Device PIN (4+ chars)"

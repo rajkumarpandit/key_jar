@@ -73,6 +73,12 @@ This section prevents re-litigating decisions already made during the research p
 
 ## 4. Functional Requirements
 
+### 4.0 Public Pages, Terms & Navigation
+- `/` is the landing page with **Sign up** and **Sign in**; `/signup` and `/signin` share the Google sign-in screen. Signed-in users skip straight to unlock.
+- **Sign up** enables *Continue with Google* only after the user opens the Terms popup and taps **I Agree**. **Sign in** shows no Terms link, but a first-time account is still shown the Terms before its profile is created.
+- Acceptance is stored as `termsVersion` / `termsAcceptedAt` on `keyjar_users/{uid}`. Terms text lives in `src/content/terms.ts`.
+- The Back button (Android / browser) closes the open form, dialog or section before leaving the app (`src/services/navigation.ts`).
+
 ### 4.1 Authentication & Onboarding
 - **Login method:** Google Sign-In **only** (no email/password, no phone OTP).
 - On sign-in:
@@ -85,7 +91,7 @@ This section prevents re-litigating decisions already made during the research p
      - **If vault previously existed (known in Firestore `vaultInitialized: true` or local IndexedDB) but file is missing from Drive:** Inform the user clearly (mention Google Drive Trash keeps deleted files for 30 days) and offer options to re-check Drive, restore from Trash, or intentionally create a brand-new vault with a new key.
 
 ### 4.2 Master Key Setup & Backup UX
-- Generate **one Master Encryption Key** automatically using `crypto.getRandomValues()` with Base58 alphabet (no `0`, `O`, `1`, `l`, `I`), prefixed with `kjar_`, total ~50 characters (e.g., `kjar_7Kp9mQ2xR4vN8wL3tY6cH5bJ9fD2gS4aZ8uM3nW7eX1q`, ~256+ bits entropy).
+- Generate **one Master Encryption Key** automatically using `crypto.getRandomValues()` with Base58 alphabet (no `0`, `O`, `1`, `l`, `I`), prefixed with `kjar_`, total ~50 characters (for example, `kjar_<generated-master-key>`, ~256+ bits entropy). Never commit a real generated value.
 - Provide **backup options** on setup screen (shown clearly only during setup):
   1. **One-click Copy** (explicitly allowed during onboarding only).
   2. **Download Recovery File** (`keyjar-recovery.txt` containing the key, creation timestamp, and short warning).
@@ -100,10 +106,12 @@ This section prevents re-litigating decisions already made during the research p
 ### 4.3 Dashboard (Landing Page)
 - Clean mobile-first landing screen showing:
   - Vault status indicator (Synced / Offline Cache / Sync Error / Last synced timestamp).
-  - **3 primary navigation cards/menu items:**
-    1. **Password Templates** (Page 1)
-    2. **Password Manager** (Page 2)
-    3. **ID Manager** (Page 3)
+  - **3 primary navigation cards/menu items**, in this order:
+    1. **Password Manager**
+    2. **ID Manager**
+    3. **Password Templates**
+  - Each of the three has a Cards (default) / Table view, a dedicated add/edit screen, and a note that records live in the user's Google Drive, not the app database.
+  - **Delete Account** (bottom of Dashboard): removes the `keyjar_users` document, the Firebase Auth user and this device's cache. The Drive vault file is left untouched and can be reopened with the Master Key after signing up again. Suspended users cannot delete their record.
   - Quick actions: Manual Sync button, Lock Vault button, Settings (Biometric setup, Re-export Recovery Key prompt, Drive Vault info), and **Admin Panel** menu item (visible **only** when `role === "admin"`).
 - **Page-Entry Auth Gate:**
   - Opening any of the 3 pages requires **Face ID / Fingerprint / Mobile PIN** authentication (via WebAuthn).
@@ -263,6 +271,7 @@ Every time the app loads `vault.keyjar` from Google Drive, run **3 checks**:
 ### 5.4 Local Key Protection & In-Memory Hygiene
 - **Primary mode (biometric supported):** Use **WebAuthn PRF extension** (Android Chrome / iOS 18+ Safari) to derive a local Key Encryption Key (KEK) from the user's Face ID / Fingerprint / PIN, wrap the Master Key with `AES-256-GCM`, and store **only the wrapped blob** in `IndexedDB`.
 - **Fallback mode (devices without PRF support):** Do **not** store the raw Master Key in `localStorage`. Either prompt for the `kjar_...` key on session unlock, or let the user optionally set a local Device PIN (PBKDF2-wrapped in `IndexedDB` with high iteration count).
+- **Multiple methods:** Biometric and Device PIN can both be enabled. Unlock and page-entry screens offer every enabled method, plus the Master Key.
 - **Decrypted vault state:** Kept strictly in **Zustand memory** — never persisted to `localStorage`, `sessionStorage`, URL params, or console logs.
 - **Auto-lock:** Clear decrypted Zustand state & reset unmask timers on: manual Lock button, idle timeout (default 2–5 min), `visibilitychange` (tab hidden), and `pagehide`.
 

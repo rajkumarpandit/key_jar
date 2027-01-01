@@ -21,7 +21,7 @@ function sampleVault(): KeyJarVault {
       {
         id: 'p1',
         serviceApp: 'GitHub',
-        keyUsername: 'rajkumarpandit',
+        keyUsername: 'test-user',
         password: 'monyy_key',
         linkedEmail: 'raj@example.com',
         dateCreated: '2026-01-01',

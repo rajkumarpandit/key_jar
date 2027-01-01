@@ -1,6 +1,8 @@
-import { Fingerprint, KeyRound, Lock, LogOut } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { Lock, LogOut } from 'lucide-react';
+import { useState } from 'react';
+import { BottomBar } from '../components/BottomBar.tsx';
 import { TamperWarningModal } from '../components/TamperWarningModal.tsx';
+import { UnlockMethods } from '../components/UnlockMethods.tsx';
 import { isValidMasterKey } from '../crypto/keyGenerator.ts';
 import { VaultCryptoError, decryptVault } from '../crypto/vaultCrypto.ts';
 import {
@@ -15,7 +17,6 @@ import {
 } from '../services/driveService.ts';
 import {
   getCachedVaultRecord,
-  getWrappedKeyRecord,
   saveCachedVaultRecord,
   type WrappedKeyRecord,
 } from '../services/localDb.ts';
@@ -25,29 +26,18 @@ import { VaultEnvelopeSchema } from '../types/vault.ts';
 
 interface UnlockPageProps {
   driveFileIdHint: string | null;
+  notice?: string | null;
 }
 
-export function UnlockPage({ driveFileIdHint }: UnlockPageProps) {
+export function UnlockPage({ driveFileIdHint, notice }: UnlockPageProps) {
   const user = useVaultStore((s) => s.user);
   const setSession = useVaultStore((s) => s.setSession);
   const setUnlockedVault = useVaultStore((s) => s.setUnlockedVault);
   const setPendingTamperLoad = useVaultStore((s) => s.setPendingTamperLoad);
 
-  const [wrappedRecord, setWrappedRecord] = useState<WrappedKeyRecord | null>(null);
-  const [pinInput, setPinInput] = useState('');
-  const [keyInput, setKeyInput] = useState('');
-  const [showKeyInput, setShowKeyInput] = useState(false);
   const [activeKeyForModal, setActiveKeyForModal] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!user) return;
-    getWrappedKeyRecord(user.uid).then((rec) => {
-      setWrappedRecord(rec ?? null);
-      if (!rec) setShowKeyInput(true);
-    });
-  }, [user]);
 
   const decryptAndLoad = async (masterKey: string) => {
     if (!user) return;
@@ -153,12 +143,11 @@ export function UnlockPage({ driveFileIdHint }: UnlockPageProps) {
     }
   };
 
-  const handleBiometricUnlock = async () => {
-    if (!wrappedRecord) return;
+  const handleBiometricUnlock = async (record: WrappedKeyRecord) => {
     setBusy(true);
     setError(null);
     try {
-      const key = await unlockWithBiometricWrap(wrappedRecord);
+      const key = await unlockWithBiometricWrap(record);
       await decryptAndLoad(key);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Biometric unlock failed.');
@@ -167,13 +156,11 @@ export function UnlockPage({ driveFileIdHint }: UnlockPageProps) {
     }
   };
 
-  const handlePinUnlock = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!wrappedRecord) return;
+  const handlePinUnlock = async (record: WrappedKeyRecord, pin: string) => {
     setBusy(true);
     setError(null);
     try {
-      const key = await unlockWithDevicePinWrap(wrappedRecord, pinInput);
+      const key = await unlockWithDevicePinWrap(record, pin);
       await decryptAndLoad(key);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Device PIN unlock failed.');
@@ -182,12 +169,11 @@ export function UnlockPage({ driveFileIdHint }: UnlockPageProps) {
     }
   };
 
-  const handleKeyUnlock = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleKeyUnlock = async (masterKey: string) => {
     setBusy(true);
     setError(null);
     try {
-      await decryptAndLoad(keyInput);
+      await decryptAndLoad(masterKey);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to unlock vault.');
     } finally {
@@ -196,18 +182,24 @@ export function UnlockPage({ driveFileIdHint }: UnlockPageProps) {
   };
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-950 px-4">
-      <TamperWarningModal masterKey={activeKeyForModal} />
+    <div className="flex min-h-dvh flex-col bg-slate-950">
+      {notice && (
+        <div className="bg-amber-500/15 px-4 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 text-center text-xs text-amber-200">
+          {notice}
+        </div>
+      )}
+      <main className="screen-pad flex flex-1 items-center justify-center">
+        <TamperWarningModal masterKey={activeKeyForModal} />
 
       <div className="w-full max-w-md space-y-5 rounded-2xl border border-slate-800 bg-slate-900/90 p-6 shadow-2xl">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
               <Lock className="h-5 w-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h1 className="text-lg font-bold text-slate-100">Unlock PassPocket</h1>
-              <p className="text-xs text-slate-400">{user?.email}</p>
+              <p className="truncate text-xs text-slate-400">{user?.email}</p>
             </div>
           </div>
 
@@ -218,7 +210,8 @@ export function UnlockPage({ driveFileIdHint }: UnlockPageProps) {
               setSession(null, null);
             }}
             title="Sign Out"
-            className="rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+            aria-label="Sign Out"
+            className="flex shrink-0 items-center justify-center rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
           >
             <LogOut className="h-4 w-4" />
           </button>
@@ -230,77 +223,18 @@ export function UnlockPage({ driveFileIdHint }: UnlockPageProps) {
           </div>
         )}
 
-        {!showKeyInput && wrappedRecord?.mode === 'webauthn-prf' && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={handleBiometricUnlock}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-3 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 disabled:opacity-50"
-          >
-            <Fingerprint className="h-5 w-5" />
-            {busy ? 'Unlocking…' : 'Unlock with Face ID / Fingerprint'}
-          </button>
-        )}
-
-        {!showKeyInput && wrappedRecord?.mode === 'device-pin' && (
-          <form onSubmit={handlePinUnlock} className="space-y-3">
-            <label className="block text-xs font-medium text-slate-300">Enter Device PIN</label>
-            <input
-              type="password"
-              inputMode="numeric"
-              value={pinInput}
-              onChange={(e) => setPinInput(e.target.value)}
-              placeholder="••••"
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
-              autoFocus
-            />
-            <button
-              type="submit"
-              disabled={busy || !pinInput}
-              className="w-full rounded-xl bg-sky-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 disabled:opacity-50"
-            >
-              {busy ? 'Unlocking…' : 'Unlock with PIN'}
-            </button>
-          </form>
-        )}
-
-        {showKeyInput && (
-          <form onSubmit={handleKeyUnlock} className="space-y-3">
-            <label className="block text-xs font-medium text-slate-300">
-              Paste Master Key (<span className="font-mono">kjar_...</span>)
-            </label>
-            <input
-              type="password"
-              value={keyInput}
-              onChange={(e) => setKeyInput(e.target.value)}
-              placeholder="kjar_..."
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 font-mono text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
-              autoFocus
-            />
-            <button
-              type="submit"
-              disabled={busy || !keyInput.trim()}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-3 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 disabled:opacity-50"
-            >
-              <KeyRound className="h-4 w-4" />
-              {busy ? 'Decrypting Vault…' : 'Unlock Vault'}
-            </button>
-          </form>
-        )}
-
-        {wrappedRecord && (
-          <button
-            type="button"
-            onClick={() => {
-              setShowKeyInput((v) => !v);
-              setError(null);
-            }}
-            className="w-full text-center text-xs text-sky-400 hover:underline"
-          >
-            {showKeyInput ? 'Use Biometric / PIN instead' : 'Paste Master Key instead'}
-          </button>
-        )}
+        <UnlockMethods
+          uid={user?.uid}
+          busy={busy}
+          action="Unlock"
+          onBiometric={handleBiometricUnlock}
+          onPin={handlePinUnlock}
+          onMasterKey={handleKeyUnlock}
+          onMethodChange={() => setError(null)}
+        />
       </div>
-    </main>
+      </main>
+      <BottomBar />
+    </div>
   );
 }

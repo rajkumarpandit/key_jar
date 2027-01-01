@@ -1,1 +1,48 @@
 @import "tailwindcss";
+
+/* Full-screen pages: keep content clear of notches and the Android gesture bar. */
+@utility screen-pad {
+  padding-top: max(2rem, env(safe-area-inset-top));
+  padding-right: max(1rem, env(safe-area-inset-right));
+  padding-bottom: max(2rem, env(safe-area-inset-bottom));
+  padding-left: max(1rem, env(safe-area-inset-left));
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background-color: var(--color-slate-950);
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* Unlayered on purpose so these win over utility classes on touch screens. */
+@media (pointer: coarse) {
+  button,
+  select,
+  input:not([type='checkbox'], [type='radio']) {
+    min-height: 2.75rem;
+  }
+
+  button {
+    min-width: 2.75rem;
+  }
+
+  /* 16px stops mobile browsers zooming in when a field is focused. */
+  select,
+  textarea,
+  input:not([type='checkbox'], [type='radio']) {
+    font-size: 1rem;
+  }
+
+  input[type='checkbox'] {
+    width: 1.25rem;
+    height: 1.25rem;
+    flex-shrink: 0;
+  }
+
+  button:active:not(:disabled) {
+    opacity: 0.75;
+  }
+}

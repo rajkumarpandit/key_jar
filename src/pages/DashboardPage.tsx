@@ -6,7 +6,10 @@ import {
   RefreshCw,
   Settings,
   Shield,
+  UserX,
 } from 'lucide-react';
+import { useState } from 'react';
+import { DeleteAccountDialog } from '../components/DeleteAccountDialog.tsx';
 import { Layout } from '../components/Layout.tsx';
 import { useVaultStore } from '../store/useVaultStore.ts';
 
@@ -21,16 +24,9 @@ export function DashboardPage({ onManualSync }: DashboardPageProps) {
   const syncStatus = useVaultStore((s) => s.syncStatus);
   const setRoute = useVaultStore((s) => s.setRoute);
   const lockVault = useVaultStore((s) => s.lockVault);
+  const [showDeleteAccount, setShowDeleteAccount] = useState(false);
 
   const cards = [
-    {
-      route: 'templates' as const,
-      title: 'Password Templates',
-      subtitle: 'Reusable pseudo-names & rotation hints',
-      count: vault?.templates.length ?? 0,
-      icon: FileKey2,
-      accent: 'text-violet-400 bg-violet-500/15',
-    },
     {
       route: 'passwords' as const,
       title: 'Password Manager',
@@ -46,6 +42,14 @@ export function DashboardPage({ onManualSync }: DashboardPageProps) {
       count: vault?.ids.length ?? 0,
       icon: CreditCard,
       accent: 'text-emerald-400 bg-emerald-500/15',
+    },
+    {
+      route: 'templates' as const,
+      title: 'Password Templates',
+      subtitle: 'Reusable pseudo-names & rotation hints',
+      count: vault?.templates.length ?? 0,
+      icon: FileKey2,
+      accent: 'text-violet-400 bg-violet-500/15',
     },
   ];
 
@@ -140,7 +144,23 @@ export function DashboardPage({ onManualSync }: DashboardPageProps) {
             </button>
           )}
         </section>
+
+        <button
+          type="button"
+          onClick={() => setShowDeleteAccount(true)}
+          className="flex w-full items-center justify-center gap-2 rounded-2xl border border-rose-500/20 px-4 py-3 text-sm font-medium text-rose-300 transition hover:border-rose-500/40 hover:bg-rose-500/10"
+        >
+          <UserX className="h-4 w-4" />
+          Delete Account
+        </button>
       </div>
+
+      {showDeleteAccount && (
+        <DeleteAccountDialog
+          isAdmin={userDoc?.role === 'admin'}
+          onClose={() => setShowDeleteAccount(false)}
+        />
+      )}
     </Layout>
   );
 }

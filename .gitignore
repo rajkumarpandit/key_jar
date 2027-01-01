@@ -9,9 +9,21 @@ dist-ssr/
 # Local environment & secrets (never commit!)
 .env
 .env.local
+.env.*
 .env.*.local
+!.env.example
 client_secret*.json
 *service-account*.json
+*.pem
+*.p12
+*.pfx
+*.keystore
+*.jks
+*.key
+
+# Local authentication configuration may contain private registry tokens.
+.npmrc
+.yarnrc.yml
 
 # Firebase local cache & logs
 .firebase/
@@ -22,6 +34,8 @@ ui-debug.log*
 # KeyJar vault & recovery backups (safety guard)
 *.keyjar
 keyjar-recovery*.txt
+temp_resources/
+*.traineddata
 
 # OS & editor files
 .DS_Store

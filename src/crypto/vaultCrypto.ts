@@ -260,3 +260,57 @@ export async function decryptVault(envelopeInput: unknown, masterKey: string): P
 
   return parsedVault.data;
 }
+
+export interface EncryptedDraftBlob {
+  salt: string;
+  iv: string;
+  ciphertext: string;
+}
+
+/**
+ * Encrypts an arbitrary JSON-serializable draft with the Master Key so
+ * half-filled form data can be cached in IndexedDB without storing plaintext.
+ */
+export async function encryptDraftPayload(
+  payload: unknown,
+  masterKey: string,
+): Promise<EncryptedDraftBlob> {
+  const salt = new Uint8Array(new ArrayBuffer(SALT_BYTE_LENGTH));
+  const iv = new Uint8Array(new ArrayBuffer(IV_BYTE_LENGTH));
+  globalThis.crypto.getRandomValues(salt);
+  globalThis.crypto.getRandomValues(iv);
+
+  const { encKey } = await deriveKeys(masterKey, salt);
+  const plaintext = new TextEncoder().encode(JSON.stringify(payload));
+  const cipherBuffer = await globalThis.crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    encKey,
+    plaintext,
+  );
+
+  return {
+    salt: bytesToBase64(salt),
+    iv: bytesToBase64(iv),
+    ciphertext: bytesToBase64(new Uint8Array(cipherBuffer)),
+  };
+}
+
+/**
+ * Decrypts a draft blob created by `encryptDraftPayload`.
+ */
+export async function decryptDraftPayload<T>(
+  blob: EncryptedDraftBlob,
+  masterKey: string,
+): Promise<T> {
+  const salt = base64ToBytes(blob.salt);
+  const iv = base64ToBytes(blob.iv);
+  const ciphertext = base64ToBytes(blob.ciphertext);
+
+  const { encKey } = await deriveKeys(masterKey, salt);
+  const plainBuffer = await globalThis.crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv },
+    encKey,
+    ciphertext,
+  );
+  return JSON.parse(new TextDecoder().decode(plainBuffer)) as T;
+}

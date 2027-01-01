@@ -1,12 +1,15 @@
 import {
+  deleteUser,
   GoogleAuthProvider,
   onAuthStateChanged,
+  reauthenticateWithPopup,
   signInWithPopup,
   signOut,
   type Unsubscribe,
   type User,
 } from 'firebase/auth';
 import {
+  deleteDoc,
   doc,
   getDoc,
   serverTimestamp,
@@ -21,6 +24,8 @@ import {
   db,
   googleProvider,
 } from '../config/firebase.ts';
+import { TERMS_VERSION } from '../content/terms.ts';
+import { clearLocalUserData } from './localDb.ts';
 import type { KeyJarUserDoc } from '../types/user.ts';
 
 interface GisTokenResponse {
@@ -59,12 +64,7 @@ const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
 let cachedAccessToken: string | null = null;
 let cachedTokenExpiresAt = 0;
 let gisScriptPromise: Promise<void> | null = null;
-
-export interface SignInResult {
-  user: User;
-  userDoc: KeyJarUserDoc;
-  suspended: boolean;
-}
+let pendingSignIn: { acceptedTerms: boolean } | null = null;
 
 export function clearCachedDriveToken(): void {
   cachedAccessToken = null;
@@ -130,16 +130,23 @@ export async function fetchUserDoc(uid: string): Promise<KeyJarUserDoc | null> {
 
 /**
  * Creates or updates `keyjar_users/{uid}` respecting Firestore security rules.
+ * A new document is only created once the Terms have been accepted.
  */
-export async function upsertUserDoc(user: User): Promise<KeyJarUserDoc> {
+async function upsertUserDoc(user: User, acceptedTerms: boolean): Promise<KeyJarUserDoc> {
   const userRef = doc(db, USERS_COLLECTION, user.uid);
   const existing = await getDoc(userRef);
 
   const displayName = user.displayName || user.email || 'KeyJar User';
   const photoURL = user.photoURL || undefined;
 
+  const termsPayload = { termsVersion: TERMS_VERSION, termsAcceptedAt: serverTimestamp() };
+
   if (!existing.exists()) {
+    if (!acceptedTerms) {
+      throw new Error('Please accept the Terms & Conditions to create an account.');
+    }
     const newDocPayload = {
+      ...termsPayload,
       uid: user.uid,
       email: user.email ?? '',
       displayName,
@@ -160,6 +167,12 @@ export async function upsertUserDoc(user: User): Promise<KeyJarUserDoc> {
       appVersion: APP_VERSION,
     };
     await updateDoc(userRef, updatePayload);
+    if (acceptedTerms && existing.data().termsVersion !== TERMS_VERSION) {
+      // Kept separate so sign-in still works if the newer Firestore rules are not deployed yet.
+      await updateDoc(userRef, termsPayload).catch((err) => {
+        console.warn('Could not record Terms acceptance.', err);
+      });
+    }
   }
 
   const refreshed = await getDoc(userRef);
@@ -170,23 +183,46 @@ export async function upsertUserDoc(user: User): Promise<KeyJarUserDoc> {
 }
 
 /**
- * Signs in with Google, caches the Drive OAuth access token in memory,
- * upserts `keyjar_users/{uid}`, and returns suspension status.
+ * Signs in with Google and caches the Drive OAuth access token in memory.
+ * The profile document is handled by `loadUserDoc`.
  */
-export async function signInWithGoogle(): Promise<SignInResult> {
-  const credentialResult = await signInWithPopup(auth, googleProvider);
-  const oauthCredential = GoogleAuthProvider.credentialFromResult(credentialResult);
+export async function signInWithGoogle(options: { acceptedTerms: boolean }): Promise<User> {
+  // Set before the popup: the auth listener can fire before this promise resolves.
+  pendingSignIn = options;
+  try {
+    const credentialResult = await signInWithPopup(auth, googleProvider);
+    const oauthCredential = GoogleAuthProvider.credentialFromResult(credentialResult);
 
-  if (oauthCredential?.accessToken) {
-    setCachedDriveToken(oauthCredential.accessToken);
+    if (oauthCredential?.accessToken) {
+      setCachedDriveToken(oauthCredential.accessToken);
+    }
+    return credentialResult.user;
+  } catch (err) {
+    pendingSignIn = null;
+    throw err;
   }
+}
 
-  const userDoc = await upsertUserDoc(credentialResult.user);
-  return {
-    user: credentialResult.user,
-    userDoc,
-    suspended: userDoc.status === 'suspended',
-  };
+/**
+ * Returns the signed-in user's profile, or null for a first-time account that
+ * still has to accept the Terms.
+ */
+export async function loadUserDoc(user: User): Promise<KeyJarUserDoc | null> {
+  const signIn = pendingSignIn;
+  const existing = await fetchUserDoc(user.uid);
+  if (!existing && !signIn?.acceptedTerms) return null;
+  if (existing && !signIn) return existing;
+
+  const userDoc = await upsertUserDoc(user, signIn?.acceptedTerms ?? false);
+  pendingSignIn = null;
+  return userDoc;
+}
+
+/** Records Terms acceptance for a first-time account and creates its profile. */
+export async function acceptTermsAndCreateUser(user: User): Promise<KeyJarUserDoc> {
+  const userDoc = await upsertUserDoc(user, true);
+  pendingSignIn = null;
+  return userDoc;
 }
 
 /**
@@ -246,7 +282,31 @@ export async function getDriveAccessToken(emailHint?: string): Promise<string> {
   });
 }
 
+/**
+ * Removes the profile document, the Firebase sign-in and this device's cached data.
+ * The vault file in Google Drive is deliberately left untouched.
+ */
+export async function deleteAccount(): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('You are not signed in.');
+  }
+  // First, so the popup opens straight from the tap. Firebase also needs a recent login to delete.
+  await reauthenticateWithPopup(user, googleProvider);
+
+  const userRef = doc(db, USERS_COLLECTION, user.uid);
+  if ((await getDoc(userRef)).exists()) {
+    await deleteDoc(userRef);
+  }
+  await deleteUser(user);
+
+  pendingSignIn = null;
+  clearCachedDriveToken();
+  await clearLocalUserData(user.uid);
+}
+
 export async function signOutKeyJar(): Promise<void> {
+  pendingSignIn = null;
   clearCachedDriveToken();
   await signOut(auth);
 }

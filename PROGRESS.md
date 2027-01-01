@@ -74,6 +74,19 @@
 
 ---
 
+## Landing Page, Terms & Mobile Pass (2026-12-26)
+
+- Added landing page, `/signin` and `/signup`, Terms popup with acceptance record, and owner bottom bar.
+- Biometric and PIN can now both be enabled; unlock screens show all methods.
+- Mobile: Back button handling, safe areas, 44px touch targets, 16px inputs, PNG/maskable icons.
+- **Not yet deployed.** Deploy `firestore:rules` with hosting, otherwise Terms acceptance is not saved for existing accounts.
+- **Before the Android app:** Google popup sign-in and WebAuthn PRF need native replacements in a Capacitor WebView; printing/downloading the recovery key needs native handling; Play Store requires account deletion.
+- **Open:** offline app launch with a signed-in user falls back to the sign-in page; Device PIN has no attempt limit.
+- Added Cards/Table view, dedicated add/edit screens and a Drive storage note to the three managers; added Delete Account (needs the current `firestore.rules`).
+- **Open:** deleting and re-registering restarts the free period (accepted for now). Offering "restore old vault or start fresh" on sign-up is undecided; today an existing vault file is opened with its Master Key.
+
+---
+
 ## Tomorrow's Starting Point — Phase 2
 
 1. *(Optional)* Commit & push Phase 1 files to GitHub:

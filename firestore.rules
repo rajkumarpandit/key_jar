@@ -32,11 +32,13 @@ service cloud.firestore {
       allow update: if (
         isOwner(userId)
         && request.resource.data.diff(resource.data).affectedKeys()
-           .hasOnly(["displayName", "photoURL", "lastLoginAt", "appVersion", "vaultInitialized"])
+           .hasOnly(["displayName", "photoURL", "lastLoginAt", "appVersion", "vaultInitialized",
+                     "termsVersion", "termsAcceptedAt"])
       ) || isAdmin();
 
-      // Prevent accidental client-side deletion (admin only)
-      allow delete: if isAdmin();
+      // Users can delete their own record (account deletion). Suspended users cannot,
+      // so deletion can't be used to lift a suspension. Admins can delete any record.
+      allow delete: if (isOwner(userId) && resource.data.status == "active") || isAdmin();
     }
 
     // Deny everything else by default

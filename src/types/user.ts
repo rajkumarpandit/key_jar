@@ -18,4 +18,6 @@ export interface KeyJarUserDoc {
   appVersion: string;
   createdAt: Timestamp;
   lastLoginAt: Timestamp;
+  termsVersion?: string;
+  termsAcceptedAt?: Timestamp;
 }

@@ -8,7 +8,9 @@ Note: On this Windows machine, always use `npm.cmd` and `npx.cmd` in PowerShell
 -----------------------------
 Open PowerShell in `c:\raj\my_project\key_jar`:
 
-  npm.cmd run dev
+npx.cmd -y firebase-tools@latest deploy --only hosting
+
+npm.cmd run dev
 
 Local URL: http://localhost:5173
 (Vite hot-reloads most edits automatically. If you edit `.env.local`,
@@ -28,12 +30,14 @@ In the PowerShell window running Vite:
 ------------------------------------
 Run unit tests and build the production `dist/` bundle:
 
-  npm.cmd run test
-  npm.cmd run build
+npm.cmd run test
+npm.cmd run build
+
+npx.cmd -y firebase-tools@latest deploy --only hosting
 
 Optional — preview the production build locally before deploying:
 
-  npm.cmd run preview
+npm.cmd run preview
 
 
 4. DEPLOY TO FIREBASE HOSTING & FIRESTORE RULES
@@ -44,17 +48,17 @@ First-time login on a machine (skip if already logged in):
 
 Build and deploy Hosting (`passpocket.web.app`) + Firestore rules (`keyjar` DB):
 
-  npm.cmd run build
-  npx.cmd -y firebase-tools@latest deploy --only hosting,firestore:rules
+npm.cmd run build
+npx.cmd -y firebase-tools@latest deploy --only hosting,firestore:rules
 
 Deploy ONLY Firestore rules (if only `firestore.rules` changed):
 
-  npx.cmd -y firebase-tools@latest deploy --only firestore:rules
+npx.cmd -y firebase-tools@latest deploy --only firestore:rules
 
 Deploy ONLY Hosting (if only frontend files changed):
 
-  npm.cmd run build
-  npx.cmd -y firebase-tools@latest deploy --only hosting
+npm.cmd run build
+npx.cmd -y firebase-tools@latest deploy --only hosting
 
 
 5. AFTER DEPLOY — REFRESHING THE LIVE PWA
